@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>AI Call Agent — Admin Dashboard</title>
+  <style>
+    :root { --bg:#f8fafc; --card:#fff; --pri:#1a365d; --acc:#0d9488; --bdr:#e2e8f0; --txt:#1e293b; --mut:#64748b; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--txt); }
+    header { background: var(--pri); color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 18px; }
+    main { max-width: 1060px; margin: 20px auto; padding: 0 16px 40px; display: grid; gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--bdr); border-radius: 10px; padding: 16px 20px; }
+    .card h2 { margin: 0 0 12px; font-size: 15px; color: var(--pri); }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    input, select, textarea, button { padding: 8px 10px; border: 1px solid var(--bdr); border-radius: 6px; font-size: 14px; }
+    button { background: var(--pri); color: #fff; border: none; cursor: pointer; font-weight: 600; }
+    button.sec { background: var(--acc); }
+    button.del { background: #dc2626; padding: 4px 8px; font-size: 12px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 12px; }
+    .kpi { background: var(--bg); border: 1px solid var(--bdr); border-radius: 8px; padding: 10px 12px; }
+    .kpi .lbl { font-size: 12px; color: var(--mut); }
+    .kpi .val { font-size: 20px; font-weight: 700; color: var(--pri); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--bdr); vertical-align: top; }
+    th { color: var(--mut); font-weight: 600; }
+    .badge { display: inline-block; padding: 2px 7px; border-radius: 99px; font-size: 11px; font-weight: 600; }
+    .ok { background: #dcfce7; color: #166534; }
+    .warn { background: #fef3c7; color: #92400e; }
+    #replyBox { margin-top: 10px; padding: 12px; background: var(--bg); border-left: 4px solid var(--acc); border-radius: 6px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AI Call Agent — Multi-Tenant Admin Dashboard</h1>
+    <div id="statusBadge" style="font-size:12px;">Checking health…</div>
+  </header>
+
+  <main>
+    <div class="card">
+      <h2>1. Active Organization (Tenant)</h2>
+      <div class="row">
+        <select id="orgSelect" onchange="refreshAll()" style="min-width:240px;"></select>
+        <input id="newOrgName" placeholder="New organization name">
+        <input id="newOrgType" placeholder="Type (e.g. Healthcare)">
+        <button onclick="createOrg()">+ Add Org</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2. Knowledge Documents</h2>
+      <div class="row">
+        <input type="file" id="docFile" accept=".pdf,.docx,.xlsx,.csv,.txt">
+        <input id="docCategory" value="general" placeholder="Category">
+        <button class="sec" onclick="uploadDoc()">Upload & Ingest</button>
+        <span id="uploadMsg" style="font-size:13px;color:var(--mut);"></span>
+      </div>
+      <table>
+        <thead><tr><th>Document</th><th>Type</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody id="docRows"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>3. Live Knowledge Test Playground (EN / தமிழ்)</h2>
+      <div class="row">
+        <select id="askLang"><option value="en">English (en)</option><option value="ta">Tamil (ta)</option></select>
+        <input id="askInput" placeholder="Ask a customer question…" style="flex:1;min-width:260px;">
+        <button class="sec" onclick="askAgent()">Ask Agent</button>
+      </div>
+      <div id="replyBox" style="display:none;"></div>
+    </div>
+
+    <div class="card">
+      <h2>4. Call Analytics & Recent Enquiries</h2>
+      <div class="kpis">
+        <div class="kpi"><div class="lbl">Total Calls</div><div class="val" id="kTotal">0</div></div>
+        <div class="kpi"><div class="lbl">AI Resolved</div><div class="val" id="kResolved">0</div></div>
+        <div class="kpi"><div class="lbl">Handovers</div><div class="val" id="kHandover">0</div></div>
+        <div class="kpi"><div class="lbl">Avg Latency</div><div class="val" id="kLatency">0 ms</div></div>
+      </div>
+      <table>
+        <thead><tr><th>Lang</th><th>Question</th><th>Answer</th><th>Status</th><th>Latency</th></tr></thead>
+        <tbody id="callRows"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <script>
+    const $ = id => document.getElementById(id);
+
+    async function loadHealth() {
+      const r = await fetch('/health');
+      const d = await r.json();
+      $('statusBadge').textContent = `DB: ${d.database} | Ollama: ${d.ollama}`;
+    }
+
+    async function loadOrgs() {
+      const r = await fetch('/organizations');
+      const orgs = await r.json();
+      const sel = $('orgSelect');
+      const prev = sel.value;
+      sel.innerHTML = orgs.map(o => `<option value="${o.id}">${o.organization_name} (${o.organization_type})</option>`).join('');
+      if (prev) sel.value = prev;
+      refreshAll();
+    }
+
+    async function createOrg() {
+      const name = $('newOrgName').value.trim();
+      if (!name) return;
+      await fetch('/organizations', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ organization_name: name, organization_type: $('newOrgType').value.trim() || 'General' })
+      });
+      $('newOrgName').value = '';
+      await loadOrgs();
+    }
+
+    async function refreshAll() {
+      const tid = $('orgSelect').value;
+      if (!tid) return;
+      const [docs, ana] = await Promise.all([
+        fetch(`/organizations/${tid}/documents`).then(r => r.json()),
+        fetch(`/organizations/${tid}/analytics`).then(r => r.json())
+      ]);
+      $('docRows').innerHTML = docs.map(d => `
+        <tr>
+          <td>${d.document_name}</td>
+          <td>${d.file_type}</td>
+          <td><span class="badge ok">${d.status}</span></td>
+          <td><button class="del" onclick="deleteDoc('${d.id}')">Delete</button></td>
+        </tr>`).join('') || '<tr><td colspan="4" style="color:#64748b;">No documents yet.</td></tr>';
+
+      $('kTotal').textContent = ana.summary.total_calls;
+      $('kResolved').textContent = ana.summary.ai_resolved;
+      $('kHandover').textContent = ana.summary.handovers;
+      $('kLatency').textContent = `${ana.summary.avg_latency_ms} ms`;
+
+      $('callRows').innerHTML = ana.recent_calls.map(c => `
+        <tr>
+          <td>${c.language}</td>
+          <td>${c.question}</td>
+          <td>${c.answer}</td>
+          <td><span class="badge ${c.handover_needed ? 'warn' : 'ok'}">${c.handover_needed ? 'Handover' : 'Resolved'}</span></td>
+          <td>${c.latency_ms ?? '-'} ms</td>
+        </tr>`).join('') || '<tr><td colspan="5" style="color:#64748b;">No calls logged yet.</td></tr>';
+    }
+
+    async function uploadDoc() {
+      const tid = $('orgSelect').value;
+      const file = $('docFile').files[0];
+      if (!tid || !file) return;
+      $('uploadMsg').textContent = 'Ingesting & embedding…';
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('category', $('docCategory').value || 'general');
+      const r = await fetch(`/organizations/${tid}/documents`, { method: 'POST', body: fd });
+      const d = await r.json();
+      $('uploadMsg').textContent = r.ok ? `Done! Stored ${d.chunks_stored} chunks.` : (d.detail || 'Upload failed');
+      $('docFile').value = '';
+      refreshAll();
+    }
+
+    async function deleteDoc(docId) {
+      const tid = $('orgSelect').value;
+      await fetch(`/organizations/${tid}/documents/${docId}`, { method: 'DELETE' });
+      refreshAll();
+    }
+
+    async function askAgent() {
+      const tid = $('orgSelect').value;
+      const question = $('askInput').value.trim();
+      if (!tid || !question) return;
+      const box = $('replyBox');
+      box.style.display = 'block';
+      box.textContent = 'Thinking…';
+      const r = await fetch('/enquiries/ask', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ tenant_id: tid, question, language: $('askLang').value })
+      });
+      const d = await r.json();
+      box.innerHTML = `<strong>Answer (${d.latency_ms} ms | ${d.handover_needed ? 'Handover Triggered' : 'AI Resolved'}):</strong>\n${d.answer}`;
+      refreshAll();
+    }
+
+    loadHealth();
+    loadOrgs();
+  </script>
+</body>
+</html>
