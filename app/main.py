@@ -3,6 +3,14 @@ from fastapi.responses import FileResponse
 from app.api.document_api import router as document_router
 from app.api.enquiry_api import router as enquiry_router
 from app.database.connection import check_system_health, settings
+import app.api.auth_api
+app.include_router(app.api.auth_api.router)
+from app.api.telephony_api import router as telephony_router
+...
+app.include_router(telephony_router)
+from app.api.crm_api import router as crm_router
+...
+app.include_router(crm_router)
 
 app = FastAPI(
     title=settings.app_name,
